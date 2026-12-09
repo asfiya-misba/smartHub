@@ -410,6 +410,38 @@ app.delete('/api/hubs/:id', h(async (req, res) => {
   res.json({ ok: true });
 }));
 
+/* ============================ HOME DASHBOARD ============================ */
+app.get('/api/summary', h(async (req, res) => {
+  const [counts] = await db(`
+    SELECT (SELECT COUNT(*) FROM CUSTOMER) AS customers,
+           (SELECT COUNT(*) FROM HUB) AS hubs,
+           (SELECT COUNT(*) FROM DEVICE) AS devices,
+           (SELECT COUNT(*) FROM DEVICE WHERE Status = 'active') AS active,
+           (SELECT COUNT(*) FROM DEVICE WHERE Status = 'inactive') AS inactive,
+           (SELECT COUNT(*) FROM DEVICE WHERE Status = 'offline') AS offline,
+           (SELECT COUNT(*) FROM EVENT) AS events,
+           (SELECT COUNT(*) FROM READING) AS readings,
+           (SELECT COUNT(*) FROM RULE_) AS rules,
+           (SELECT COALESCE(SUM(p.Cost), 0) FROM HUB h JOIN PLAN p ON p.PID = h.PID) AS monthly_revenue`);
+  const eventsByMonth = await db(`
+    SELECT DATE_FORMAT(\`TimeStamp\`, '%Y-%m') AS month, COUNT(*) AS total
+    FROM EVENT GROUP BY month ORDER BY month`);
+  const byCategory = await db(`
+    SELECT Category AS category, COUNT(*) AS total
+    FROM DEVICE GROUP BY Category ORDER BY total DESC, Category`);
+  const recent = await db(`
+    SELECT e.DID AS did, e.EID AS eid, DATE_FORMAT(e.\`TimeStamp\`, '%Y-%m-%d %H:%i') AS timestamp,
+           e.Description AS description, d.DevName AS devname, d.Category AS category
+    FROM EVENT e JOIN DEVICE d ON d.DID = e.DID
+    ORDER BY e.\`TimeStamp\` DESC LIMIT 6`);
+  const attention = await db(`
+    SELECT d.DID AS did, d.DevName AS devname, d.Status AS status, h.Location AS hub,
+           sl.BatteryLevel AS battery
+    FROM DEVICE d JOIN HUB h ON h.HID = d.HID LEFT JOIN S_LOCK sl ON sl.DID = d.DID
+    WHERE d.Status <> 'active' OR sl.BatteryLevel < 25
+    ORDER BY (d.Status = 'offline') DESC, d.DID`);
+  res.json({ counts, eventsByMonth, byCategory, recent, attention });
+}));
 /* ================================ 4. REPORTS ================================ */
 const REPORTS = {
   'events-per-category-month': `
@@ -417,7 +449,16 @@ const REPORTS = {
     FROM EVENT e JOIN DEVICE d ON d.DID = e.DID
     GROUP BY d.Category, month
     ORDER BY month, d.Category`,
-  'avg-readings': `
+    // number of readings per device (devices with 0 readings included); the page
+    // averages these counts overall and per category
+    'readings-per-device': `
+    SELECT d.DID AS did, d.DevName AS devname, d.Category AS category,
+           COUNT(r.ReadID) AS readings,
+           COALESCE(GROUP_CONCAT(DISTINCT r.ReadingType ORDER BY r.ReadingType SEPARATOR ', '), '') AS types
+    FROM DEVICE d LEFT JOIN READING r ON r.DID = d.DID
+    GROUP BY d.DID, d.DevName, d.Category
+    ORDER BY readings DESC, d.DID`,
+    'avg-readings': `
     SELECT d.DID AS did, d.DevName AS devname, d.Category AS category, r.ReadingType AS readingtype,
            COUNT(*) AS readings, ROUND(AVG(r.\`Value\`), 2) AS average,
            MIN(r.\`Value\`) AS min, MAX(r.\`Value\`) AS max

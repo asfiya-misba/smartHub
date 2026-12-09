@@ -1,8 +1,7 @@
 import { useState } from 'react'
 import { useLoad, Table, PageHead, money } from '../ui'
 
-const CAT_COLORS = { Camera: '#2a6fdb', Lock: '#d9822b', Thermostat: '#c23b52', Sensor: '#2e9d6b', Light: '#c4a21b', Plug: '#7b5cc4' }
-
+export const CAT_COLORS = { Camera: 'var(--cat-camera)', Lock: 'var(--cat-lock)', Thermostat: 'var(--cat-thermostat)', Sensor: 'var(--cat-sensor)', Light: 'var(--cat-light)', Plug: 'var(--cat-plug)' }
 function SqlBox({ sql }) {
   const [open, setOpen] = useState(false)
   return (
@@ -67,13 +66,36 @@ export function EventsByCategory() {
   )
 }
 
-// 4b. Average readings per device
+// 4b. Average number of readings per device (plus average reading values)
 export function AvgReadings() {
+  const [c] = useLoad('/reports/readings-per-device')
   const [d] = useLoad('/reports/avg-readings')
-  if (!d) return null
+  if (!c || !d) return null
+  const total = c.rows.reduce((s, r) => s + r.readings, 0)
+  const avg = n => (n.length ? (n.reduce((s, r) => s + r.readings, 0) / n.length) : 0).toFixed(2)
+  const cats = [...new Set(c.rows.map(r => r.category))].map(cat => {
+    const rows = c.rows.filter(r => r.category === cat)
+    return { category: cat, devices: rows.length, readings: rows.reduce((s, r) => s + r.readings, 0), average: +avg(rows) }
+  }).sort((a, b) => b.average - a.average)
   return (
     <>
-      <PageHead title="Average readings per device" sub="AVG(READING.Value) per device and reading type"><SqlBox sql={d.sql} /></PageHead>
+      <PageHead title="Average number of readings per device"
+        sub="COUNT(READING) per device, including devices with no readings, averaged overall and per category">
+        <SqlBox sql={c.sql} />
+      </PageHead>
+      <div className="stats">
+        <div className="stat"><b>{avg(c.rows)}</b><span>avg readings per device</span></div>
+        <div className="stat"><b>{total}</b><span>readings</span></div>
+        <div className="stat"><b>{c.rows.length}</b><span>devices</span></div>
+        <div className="stat"><b>{c.rows.filter(r => r.readings > 0).length}</b><span>devices with readings</span></div>
+      </div>
+      <Bars rows={cats} value="average" label={r => `${r.category} (${r.readings} / ${r.devices})`}
+        fmt={v => Number(v).toFixed(2)} color={r => CAT_COLORS[r.category]} />
+      <Table rows={c.rows} cols={[
+        { k: 'did', label: 'DID', num: true }, { k: 'devname', label: 'Device' }, { k: 'category', label: 'Category' },
+        { k: 'types', label: 'Reading types' }, { k: 'readings', label: '# Readings', num: true, render: r => <b>{r.readings}</b> },
+      ]} />
+      <h4>Average reading value per device and reading type</h4>
       <Table rows={d.rows} cols={[
         { k: 'did', label: 'DID', num: true }, { k: 'devname', label: 'Device' }, { k: 'category', label: 'Category' },
         { k: 'readingtype', label: 'Reading type' }, { k: 'readings', label: '# Readings', num: true },
@@ -83,7 +105,6 @@ export function AvgReadings() {
     </>
   )
 }
-
 // 4c. Top 10 devices by number of events
 export function TopDevices() {
   const [d] = useLoad('/reports/top-devices')
