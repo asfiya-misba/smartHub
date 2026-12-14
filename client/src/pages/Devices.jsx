@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { api, useLoad, run, Table, Status, Modal, Field, PageHead, confirmDelete } from '../ui'
+import { api, useLoad, run, toast, Table, Status, Modal, Field, PageHead, confirmDelete } from '../ui'
 
 export const CATEGORIES = ['Camera', 'Lock', 'Thermostat', 'Sensor', 'Light']
 export const STATUSES = ['active', 'inactive', 'offline']   // active = online
@@ -25,8 +25,13 @@ export function Devices() {
     if (ok) { setEdit(null); reload() }
   }
   const remove = async d => {
-    if (confirmDelete(`device ${d.did} "${d.devname}" and its events, readings and actions`) &&
-        await run(() => api('/devices/' + d.did, 'DELETE'), 'Device removed')) reload()
+    if (!confirmDelete(`device ${d.did} "${d.devname}" and its events, readings and actions ` +
+        '(a rule whose only action uses this device is removed too)')) return
+    const r = await run(() => api('/devices/' + d.did, 'DELETE'), 'Device removed')
+    if (!r) return
+    if (r.removedRules?.length)
+      toast(`Also removed rule(s) left with no action: ${r.removedRules.map(x => `${x.rid} "${x.rname}"`).join(', ')}`)
+    reload()
   }
   const set = k => v => setEdit(e => ({ ...e, [k]: v }))
   const hubOpts = (hubs || []).map(h => ({ value: h.hid, label: `${h.hid} · ${h.location} (${h.customer})` }))

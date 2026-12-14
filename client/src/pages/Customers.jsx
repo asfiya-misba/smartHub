@@ -64,13 +64,15 @@ export function Customers() {
 // 3b. Customer status
 export function CustomerStatus() {
   const [customers] = useLoad('/customers')
-  const [cid, setCid] = useState('1')
-  const [c] = useLoad('/customers/' + cid)
-  const [devices] = useLoad('/devices?cid=' + cid)
+  const [picked, setPicked] = useState('')
+  // default to the first customer that exists (customer 1 may have been removed)
+  const cid = picked || String(customers?.[0]?.cid ?? '')
+  const [c] = useLoad(cid ? '/customers/' + cid : null)
+  const [devices] = useLoad(cid ? '/devices?cid=' + cid : null)
   return (
     <>
       <PageHead title="Customer status" sub="Status is derived: Active if at least one device is active (online), otherwise Idle">
-        <select value={cid} onChange={e => setCid(e.target.value)}>
+        <select value={cid} onChange={e => setPicked(e.target.value)}>
           {(customers || []).map(c => <option key={c.cid} value={c.cid}>{c.cid} · {c.name}</option>)}
         </select>
       </PageHead>

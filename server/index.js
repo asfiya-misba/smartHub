@@ -12,28 +12,11 @@ const pool = mysql.createPool({
   user: process.env.DB_USER || 'root',
   password: process.env.DB_PASSWORD,
   database: process.env.DB_NAME || 'SmartHomeHub',
-  dateStrings: true,
-  decimalNumbers: true,
+  dateStrings: true,        // DATE / DATETIME come back as text, no time-zone shift
+  decimalNumbers: true,     // DECIMAL columns come back as numbers
   connectionLimit: 10,
 });
 
-
-
-// const express = require('express');
-// const cors = require('cors');
-// const path = require('path');
-// const mysql = require('mysql2/promise');
-
-// const pool = mysql.createPool({
-//   host: process.env.DB_HOST || 'localhost',
-//   port: +(process.env.DB_PORT || 3306),
-//   user: process.env.DB_USER || 'root',
-//   password: process.env.DB_PASSWORD,
-//   database: process.env.DB_NAME || 'SmartHomeHub',
-//   dateStrings: true,        // DATE / DATETIME come back as text, no time-zone shift
-//   decimalNumbers: true,     // DECIMAL columns come back as numbers
-//   connectionLimit: 10,
-// });
 const db = (sql, params = []) => pool.query(sql, params).then(([rows]) => rows);
 
 const app = express();
@@ -119,19 +102,45 @@ app.post('/api/devices', h(async (req, res) => {
 app.put('/api/devices/:id', h(async (req, res) => {
   const b = req.body, did = req.params.id;
   await tx(async q => {
+    const [cur] = await q('SELECT HID AS hid FROM DEVICE WHERE DID=? FOR UPDATE', [did]);
+    if (!cur) throw bad('Device not found', 404);
+    // same-hub rule: a device used by a rule's trigger or action cannot leave that rule's hub
+    if (String(b.hid) !== String(cur.hid)) {
+      const used = await q(`
+        SELECT r.RID AS rid, r.RName AS rname FROM RULE_ r
+        WHERE r.RID IN (SELECT i.RID FROM IS_ACTIVATED_BY i JOIN TRIGGER_ t ON t.TID = i.TID WHERE t.DID = ?)
+           OR r.RID IN (SELECT x.RID FROM EXECUTES x JOIN ACTION a ON a.AID = x.AID WHERE a.DID = ?)
+        ORDER BY r.RID`, [did, did]);
+      if (used.length)
+        throw bad(`Device ${did} cannot move to another hub: it is used by rule(s) ` +
+          used.map(u => `${u.rid} "${u.rname}"`).join(', ') + '. Remove it from those rules first.');
+    }
     await clearSubclass(q, did);
-    const r = await q('UPDATE DEVICE SET DevName=?, Status=?, Category=?, HID=? WHERE DID=?',
+    await q('UPDATE DEVICE SET DevName=?, Status=?, Category=?, HID=? WHERE DID=?',
       [b.devname, b.status, b.category, b.hid, did]);
-    if (!r.affectedRows) throw bad('Device not found', 404);
     await insertSubclass(q, did, b);
   });
   res.json({ ok: true });
 }));
 
+// events, readings, subclass row and actions cascade; triggers get DID = NULL.
+// A rule whose only action(s) targeted this device would be left with no action,
+// breaking EXECUTES (1,N), so those rules are removed in the same transaction.
 app.delete('/api/devices/:id', h(async (req, res) => {
-  const [r] = await pool.query('DELETE FROM DEVICE WHERE DID=?', [req.params.id]);
-  if (!r.affectedRows) throw bad('Device not found', 404);
-  res.json({ ok: true });   // events, readings, subclass row and actions cascade; triggers get DID = NULL
+  const removedRules = await tx(async q => {
+    const rules = await q(`
+      SELECT r.RID AS rid, r.RName AS rname FROM RULE_ r
+      WHERE EXISTS (SELECT 1 FROM EXECUTES x JOIN ACTION a ON a.AID = x.AID WHERE x.RID = r.RID AND a.DID = ?)
+        AND NOT EXISTS (SELECT 1 FROM EXECUTES x JOIN ACTION a ON a.AID = x.AID WHERE x.RID = r.RID AND a.DID <> ?)`,
+      [req.params.id, req.params.id]);
+    const r = await q('DELETE FROM DEVICE WHERE DID=?', [req.params.id]);
+    if (!r.affectedRows) throw bad('Device not found', 404);
+    if (rules.length) await q('DELETE FROM RULE_ WHERE RID IN (?)', [rules.map(x => x.rid)]);
+    await q('DELETE FROM TRIGGER_ WHERE TID NOT IN (SELECT TID FROM IS_ACTIVATED_BY)');
+    await q('DELETE FROM ACTION WHERE AID NOT IN (SELECT AID FROM EXECUTES)');
+    return rules;
+  });
+  res.json({ ok: true, removedRules });
 }));
 
 app.get('/api/device-status', h(async (req, res) => {
@@ -221,9 +230,16 @@ app.post('/api/rules', h(async (req, res) => {
   res.status(201).json({ rid });
 }));
 
+// only the name can change: every rule has an action on a device of its own hub,
+// so moving a rule to another hub would always break the same-hub rule
 app.put('/api/rules/:id', h(async (req, res) => {
-  const [r] = await pool.query('UPDATE RULE_ SET RName=?, HID=? WHERE RID=?', [req.body.rname, req.body.hid, req.params.id]);
-  if (!r.affectedRows) throw bad('Rule not found', 404);
+  const { rname, hid } = req.body, rid = req.params.id;
+  const [rule] = await db('SELECT HID AS hid FROM RULE_ WHERE RID=?', [rid]);
+  if (!rule) throw bad('Rule not found', 404);
+  if (hid != null && hid !== '' && String(hid) !== String(rule.hid))
+    throw bad(`A rule's hub cannot be changed: rule ${rid}'s triggers and actions use devices on hub ${rule.hid}. ` +
+      'Create a new rule on the other hub instead.');
+  await pool.query('UPDATE RULE_ SET RName=? WHERE RID=?', [rname, rid]);
   res.json({ ok: true });
 }));
 app.delete('/api/rules/:id', h(async (req, res) => {
@@ -262,7 +278,8 @@ app.post('/api/rules/:id/triggers', h(async (req, res) => {
   res.status(201).json({ ok: true });
 }));
 app.put('/api/triggers/:id', h(async (req, res) => {
-  await pool.query('UPDATE TRIGGER_ SET `Condition`=? WHERE TID=?', [req.body.condition, req.params.id]);
+  const [r] = await pool.query('UPDATE TRIGGER_ SET `Condition`=? WHERE TID=?', [req.body.condition, req.params.id]);
+  if (!r.affectedRows) throw bad('Trigger not found', 404);
   res.json({ ok: true });
 }));
 app.delete('/api/rules/:id/triggers/:tid', h(async (req, res) => {
@@ -294,7 +311,8 @@ app.post('/api/rules/:id/actions', h(async (req, res) => {
   res.status(201).json({ ok: true });
 }));
 app.put('/api/actions/:id', h(async (req, res) => {
-  await pool.query('UPDATE ACTION SET ActionType=? WHERE AID=?', [req.body.actiontype, req.params.id]);
+  const [r] = await pool.query('UPDATE ACTION SET ActionType=? WHERE AID=?', [req.body.actiontype, req.params.id]);
+  if (!r.affectedRows) throw bad('Action not found', 404);
   res.json({ ok: true });
 }));
 app.delete('/api/rules/:id/actions/:aid', h(async (req, res) => {
@@ -373,11 +391,13 @@ app.post('/api/plans', h(async (req, res) => {
   res.status(201).json({ pid: r.insertId });
 }));
 app.put('/api/plans/:id', h(async (req, res) => {
-  await pool.query('UPDATE PLAN SET PName=?, Cost=? WHERE PID=?', [req.body.pname, req.body.cost, req.params.id]);
+  const [r] = await pool.query('UPDATE PLAN SET PName=?, Cost=? WHERE PID=?', [req.body.pname, req.body.cost, req.params.id]);
+  if (!r.affectedRows) throw bad('Plan not found', 404);
   res.json({ ok: true });
 }));
 app.delete('/api/plans/:id', h(async (req, res) => {
-  await pool.query('DELETE FROM PLAN WHERE PID=?', [req.params.id]);
+  const [r] = await pool.query('DELETE FROM PLAN WHERE PID=?', [req.params.id]);
+  if (!r.affectedRows) throw bad('Plan not found', 404);
   res.json({ ok: true });
 }));
 
@@ -394,8 +414,9 @@ app.post('/api/hubs', h(async (req, res) => {
 }));
 app.put('/api/hubs/:id', h(async (req, res) => {
   const b = req.body;
-  await pool.query('UPDATE HUB SET Location = COALESCE(?, Location), PID = COALESCE(?, PID) WHERE HID = ?',
+  const [r] = await pool.query('UPDATE HUB SET Location = COALESCE(?, Location), PID = COALESCE(?, PID) WHERE HID = ?',
     [nul(b.location), nul(b.pid), req.params.id]);
+  if (!r.affectedRows) throw bad('Hub not found', 404);
   res.json({ ok: true });
 }));
 app.delete('/api/hubs/:id', h(async (req, res) => {

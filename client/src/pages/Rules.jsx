@@ -64,7 +64,10 @@ export function Rules() {
       {edit && (
         <Modal title={edit.rid ? `Update rule ${edit.rid}` : 'Add rule'} onClose={() => setEdit(null)} onSubmit={save}>
           <Field label="Rule name" value={edit.rname} onChange={set('rname')} required />
-          <Field label="Hub" value={edit.hid} onChange={set('hid')} options={hubOpts} required />
+          {edit.rid
+            ? <label className="field"><span>Hub (fixed after creation)</span>
+                <input value={hubOpts.find(o => String(o.value) === String(edit.hid))?.label ?? edit.hid} readOnly disabled /></label>
+            : <Field label="Hub" value={edit.hid} onChange={set('hid')} options={hubOpts} required />}
           {!edit.rid && <>
             <p className="hint">A rule needs at least one trigger and one action. Devices must be on the rule's hub.</p>
             <Field label="Trigger condition" value={edit.condition} onChange={set('condition')} placeholder="e.g. Motion detected" required />
@@ -149,13 +152,15 @@ function RuleDetail({ rid, devOpts, onChange, onClose }) {
 // 2c. Rules associated with a customer
 export function CustomerRules() {
   const [customers] = useLoad('/customers')
-  const [cid, setCid] = useState('1')
+  const [picked, setPicked] = useState('')
+  // default to the first customer that exists (customer 1 may have been removed)
+  const cid = picked || String(customers?.[0]?.cid ?? '')
   const [rows] = useLoad(cid ? '/rules?cid=' + cid : null)
   const c = (customers || []).find(x => String(x.cid) === cid)
   return (
     <>
       <PageHead title="Rules by customer" sub="All automation rules on hubs owned by a customer">
-        <select value={cid} onChange={e => setCid(e.target.value)}>
+        <select value={cid} onChange={e => setPicked(e.target.value)}>
           {(customers || []).map(c => <option key={c.cid} value={c.cid}>{c.cid} · {c.name}</option>)}
         </select>
       </PageHead>
