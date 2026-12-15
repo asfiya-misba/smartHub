@@ -1,0 +1,276 @@
+\documentclass[11pt,a4paper]{article}
+
+% ---------- packages ----------
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage[margin=0.6in,headsep=8pt,footskip=20pt]{geometry}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{placeins}
+\usepackage[font=small,labelfont=bf,skip=6pt]{caption}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage{amssymb}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+\usepackage[hidelinks]{hyperref}
+
+\graphicspath{{figures/}}
+\renewcommand{\topfraction}{0.9}
+\renewcommand{\textfraction}{0.08}
+\renewcommand{\floatpagefraction}{0.8}
+\setlength{\textfloatsep}{10pt plus 2pt minus 2pt}
+
+% ---------- look and feel ----------
+\definecolor{codebg}{HTML}{F5F6F8}
+\definecolor{codeframe}{HTML}{D0D4DA}
+\definecolor{comment}{HTML}{6A737D}
+
+\lstset{
+  basicstyle=\ttfamily\small,
+  backgroundcolor=\color{codebg},
+  frame=single,
+  rulecolor=\color{codeframe},
+  framesep=6pt,
+  xleftmargin=8pt, xrightmargin=8pt,
+  columns=fullflexible,
+  keepspaces=true,
+  showstringspaces=false,
+  commentstyle=\color{comment}\itshape,
+  morecomment=[l]{\#},
+}
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{6pt}
+\setlist{itemsep=2pt, topsep=4pt}
+
+\titleformat{\section}{\large\bfseries}{\thesection}{0.75em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.75em}{}
+\titlespacing*{\section}{0pt}{14pt}{4pt}
+\titlespacing*{\subsection}{0pt}{10pt}{2pt}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small SmartHomeHub: User Guide}
+\fancyhead[R]{\small CS 631 Project Deliverable 3}
+\fancyfoot[C]{\small\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+% UI labels (buttons, tabs) and database names
+\newcommand{\ui}[1]{\textsf{\textbf{#1}}}
+\newcommand{\db}[1]{\texttt{#1}}
+
+% A screenshot; floats near where it is placed
+\newcommand{\shot}[3][0.78\linewidth]{%
+  \begin{figure}[!htbp]
+    \centering
+    \includegraphics[width=#1]{#2}
+    \caption{#3}
+  \end{figure}}
+
+% ---------- title ----------
+\title{\textbf{SmartHomeHub: User Guide}\\[4pt]
+  \large CS 631 Project, Deliverable 3}
+\author{Asfiya Misba (am4499) \and Nistha Chauhan (nhc27)}
+
+\begin{document}
+\maketitle
+\thispagestyle{fancy}
+
+\begin{abstract}
+\noindent
+SmartHomeHub is a menu-driven web application built on the database we
+designed in Deliverable~2. A React front end talks to a Node.js/Express API,
+which runs SQL against MySQL~8. The database has 14 tables with primary,
+secondary and foreign keys and \db{CHECK} constraints. This guide shows how to
+install and start the application, walks through each of the four menus with
+screenshots, and ends with notes on how we interpreted the task list.
+The source code is available at
+\url{https://github.com/asfiya-misba/smartHub}.
+\end{abstract}
+
+% =====================================================================
+\section{Installation and start-up}
+
+You need MySQL~8.0 and Node.js~18 or newer. From the project root, run these
+four steps in order:
+
+\begin{lstlisting}
+mysql -u root -p < db/schema.sql          # creates the SmartHomeHub database
+mysql -u root -p < db/seed.sql            # loads the sample data
+cd server && npm install && npm start     # API on http://localhost:4000
+cd client && npm install && npm run dev   # UI  on http://localhost:5173
+\end{lstlisting}
+
+Once both processes are running, open \url{http://localhost:5173} in a browser.
+
+% =====================================================================
+\section{Main menu and navigation}
+
+The bar across the top is the main menu. It has a \ui{Home} tab and one tab for
+each of the four menu groups:
+\begin{enumerate}[label=\arabic*.]
+  \item Devices \& Events
+  \item Rules \& Automation
+  \item Customers \& Subscriptions
+  \item Reports
+\end{enumerate}
+Choosing a tab shows that group's options as numbered sub-tabs underneath it,
+for example \ui{1.1 Query / add / update / remove devices}. The numbering
+matches the task list, so it is easy to find the screen for each task.
+
+\shot{01-dashboard}{The home dashboard (dark mode), with the menu tabs across the top.}
+
+% =====================================================================
+\section{Device and event management (menu 1)}
+
+\subsection*{1.1 Query, add, update and remove devices}
+
+To find devices, type a name or DID into the search box, or filter by category,
+status and hub.
+
+\ui{+ Add device} opens a form. If the category is Camera, Lock or Thermostat,
+the form also asks for that subclass's fields:
+\begin{itemize}
+  \item \textbf{Camera}: resolution and field of view (\db{S\_CAMERA});
+  \item \textbf{Lock}: lock type and battery level (\db{S\_LOCK});
+  \item \textbf{Thermostat}: minimum and maximum temperature (\db{THERMOSTAT}).
+\end{itemize}
+The subclass row is written in the same transaction as the device itself, and
+if you change a device's category, its subclass row moves with it.
+
+\ui{Edit} updates a device. \ui{Remove} deletes it; its events, readings,
+subclass row and actions go with it through \db{ON DELETE CASCADE}, and any
+trigger that was watching the device is kept but gets \db{DID = NULL}.
+
+\shot{02-device-query}{Querying devices with filters. The subclass details column
+comes from the Option~A subclass tables.}
+
+\shot[0.45\linewidth]{03-add-device}{Adding a device. For a Thermostat the form asks
+for the minimum and maximum temperature, and \db{MinTemp} must be below
+\db{MaxTemp} (constraint \db{ck\_thermo\_temp}).}
+
+\subsection*{1.2 Device status}
+
+This screen shows the totals for each status and lists every device under its
+hub, with a coloured status label. A device can be \emph{active},
+\emph{inactive} or \emph{offline}; \emph{active} means the device is online.
+
+\shot{04-device-status}{Device status: counts of active (online), offline and inactive
+devices, with each device grouped by hub and shown with its category.}
+
+\subsection*{1.3 Device events}
+
+This screen lists the events that devices have generated (time, DID, EID,
+device and description), newest first. Choose a device, a month, or both to
+narrow the list.
+
+% =====================================================================
+\section{Rule and automation management (menu 2)}
+
+\subsection*{2.1 Rules, triggers and actions}
+
+The rules screen lists every rule with its hub, its customer, its triggers
+(``when'') and its actions (``then''). You can filter by customer, hub or name.
+
+\ui{+ Add rule} asks for a rule name, a hub, a first trigger and a first action.
+Both are required up front because every rule must have at least one of each:
+\db{EXECUTES} and \db{IS\_ACTIVATED\_BY} are both $(1,N)$ on the \db{RULE} side.
+Only devices on the chosen hub are offered.
+
+\shot[0.42\linewidth]{05-add-rule}{Adding a rule. A first trigger and action are
+required, and only devices on the chosen hub are offered.}
+
+Click a rule to open its panel. From there you can:
+\begin{itemize}
+  \item use \ui{+ Trigger} to add a new trigger or reuse an existing one;
+  \item use \ui{+ Action} to add an action;
+  \item \ui{Edit} a trigger's condition or an action's type;
+  \item use \ui{$\times$} to remove a trigger or action from the rule.
+\end{itemize}
+The API rejects a trigger or action whose device is on a different hub from the
+rule, and it will not let you remove a rule's last trigger or last action.
+
+\shot{06-rule-detail}{Rule 1, ``Night Lockdown'', selected: its trigger
+(\db{IS\_ACTIVATED\_BY}) and its actions (\db{EXECUTES}), with the
+\ui{+ Trigger} and \ui{+ Action} buttons.}
+
+\subsection*{2.2 Rules associated with a customer}
+
+Pick a customer from the drop-down to see every rule on that customer's hubs.
+Behind the scenes this is $\db{RULE\_} \bowtie \db{HUB}$ on \db{HID}, filtered by
+\db{CID}.
+
+\shot{07-rules-by-customer}{Rules by customer: all rules on the hubs a customer owns.}
+
+% =====================================================================
+\section{Customer and subscription management (menu 3)}
+
+\subsection*{3.1 Query, add, update and remove customers}
+
+Search by name, email or CID. \ui{+ Add customer} also creates the customer's
+first hub with a plan you choose, since every customer must own at least one
+hub. Email is the secondary key, so a duplicate email is refused.
+\ui{Remove} deletes the customer together with their hubs, devices and rules
+(by cascade).
+
+\subsection*{3.2 Customer status}
+
+Customer status is derived rather than stored. A customer is \emph{Active}
+when at least one of their devices is active (online), and \emph{Idle}
+otherwise. The screen also shows the customer's hub and device counts, their
+monthly cost, their subscriptions and their devices.
+
+\shot{08-customer-status}{Customer status for Alice Johnson: two hubs, \$29.98 per month.}
+
+\subsection*{3.3 Manage subscriptions}
+
+A subscription is a hub's link to a plan (\db{HUB.PID} $\rightarrow$
+\db{PLAN}). On this screen:
+\begin{itemize}
+  \item \ui{+ New subscription} adds a hub with a plan for a customer;
+  \item \ui{Change plan} moves a hub to another plan;
+  \item \ui{Cancel} removes a hub. This is refused if it is the customer's last hub.
+\end{itemize}
+The service plans table underneath lets you add, edit and remove plans. A plan
+that is still in use cannot be removed (\db{ON DELETE RESTRICT}).
+
+\shot{09-subscriptions}{Subscriptions: each hub's plan, with \ui{Change plan} and
+\ui{Cancel}, and the service plans table below.}
+
+% =====================================================================
+\section{Reporting (menu 4)}
+
+Each report is a single SQL query. Press \ui{Show SQL} on any report to see
+the query it runs.
+
+\shot[0.66\linewidth]{10-report-events-by-category}{Report 4.1: total events per device category per
+month, as a table and a stacked chart.}
+
+\shot[0.66\linewidth]{11-report-avg-readings}{Report 4.2: average number of readings per device.
+There are 19 readings over 16 devices, giving $19/16 \approx 1.19$; the
+average for each category is also shown.}
+
+\shot[0.66\linewidth]{12-report-top-devices}{Report 4.3: the top 10 devices by number of events.}
+
+\shot[0.66\linewidth]{13-report-customer-cost}{Report 4.4: customers by monthly cost, the
+\db{SUM} of plan cost over all of their hubs.}
+
+% =====================================================================
+\FloatBarrier
+\section{Task coverage and notes}
+
+Every task in the Deliverable~3 description is implemented; none are missing.
+One point of interpretation is worth mentioning:
+
+\begin{itemize}
+  \item The device status values are \emph{active}, \emph{inactive} and
+  \emph{offline}, as defined in Deliverable~2. The task asks for
+  online/offline, so we show \emph{active} as ``online'' throughout the
+  interface.
+\end{itemize}
+\end{document}

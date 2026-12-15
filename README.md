@@ -45,4 +45,3 @@ To reset the data at any time, run `schema.sql` and `seed.sql` again.
 | 3 Customer & Subscription | `GET/POST /api/customers`, `GET/PUT/DELETE /api/customers/:id`, `GET/POST /api/hubs`, `PUT/DELETE /api/hubs/:id`, `GET/POST /api/plans`, `PUT/DELETE /api/plans/:id` |
 | 4 Reporting | `GET /api/reports/events-per-category-month`, `GET /api/reports/readings-per-device` (average readings per device), `GET /api/reports/avg-readings` (average reading values), `GET /api/reports/top-devices`, `GET /api/reports/top-cost-customers`, `GET /api/reports/rules-per-customer` |
 
-The full list with request bodies is in `SmartHomeHub_API.docx`.
